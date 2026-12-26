@@ -4,6 +4,12 @@
 
 当前版本：**v1.4.0**（多行 LaTeX 笔记本 + `let` 定义语法 / 冒号与 `meet` 约束定义 + **联立大括号（Shift+Enter 展开，多式子联立交 AI）** + 右侧 AI 解答与**追问 AI** + **本地代数式化简（两项显示）** + 函数面板 + 大型运算面板 + 怎么用语法速查）
 
+## 下载
+
+在 [Releases](https://github.com/lizichen214/MathCalc/releases) 下载最新 `.dmg`（当前 `MathCalc-v1.4.0-macOS.dmg`），打开后把 `MathCalc.app` 拖进 `Applications`。
+
+> 需要 macOS 15.0 或更新版本。当前构建为 ad-hoc 签名、未经过 Apple 公证：首次打开若被 Gatekeeper 拦截，请在 Applications 里右键 `MathCalc.app` →「打开」，或执行 `xattr -dr com.apple.quarantine /Applications/MathCalc.app`。AI 功能需在设置（`⌘,`）里填自己的 DeepSeek API Key。
+
 ## 怎么用
 
 | 操作 | 说明 |
