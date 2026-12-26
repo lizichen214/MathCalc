@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# 构建产物
+build/
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# 本地工作笔记 / 个人文档（不公开）
+.workbuddy/
+docs/Reply*.md
+
+# 宣传视频工程（独立工程，不进 App 仓库）
+video/
+node_modules/
+.venv*/
