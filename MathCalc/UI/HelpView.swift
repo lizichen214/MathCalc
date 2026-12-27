@@ -135,10 +135,11 @@ struct HelpView: View {
                 HelpItem(code: "Enter", note: "新建下一行并聚焦。"),
                 HelpItem(code: "Shift+Enter", note: "展开 / 追加联立大括号里的式子（普通行变联立块）。"),
                 HelpItem(code: "Backspace", note: "空行时删除本行并回到上一行（× 按钮也能删行）；联立块里删掉空式子。"),
-                HelpItem(code: "⌘N", note: "新建一本笔记本：出现在左侧栏并切换过去。"),
-                HelpItem(code: "⇧⌘N", note: "新建窗口：多窗口共享同一笔记本库，各自选不同的笔记本。"),
-                HelpItem(code: "⌘O", note: "导入 `.mcalc` 笔记本文件。"),
-                HelpItem(code: "⌘S", note: "把当前笔记本导出为 `.mcalc` 文件。"),
+                HelpItem(code: "⌘N", note: "在当前文件夹新建一本 `.mcalc`（默认名「笔记本 N」）并切换过去。"),
+                HelpItem(code: "⇧⌘N", note: "新建窗口：每个窗口可各自打开不同 `.mcalc` 文件。"),
+                HelpItem(code: "⌘O", note: "打开任意 `.mcalc` 文件（侧栏随之切到它所在目录）。"),
+                HelpItem(code: "⌘S", note: "立即保存当前文件（平时编辑 / Enter / ⌘↩ 也会自动写回）。"),
+                HelpItem(code: "⇧⌘S", note: "另存为新的 `.mcalc` 文件并切换过去（保留原文件）。"),
                 HelpItem(code: "⌘W", note: "关闭当前窗口（⇧⌘N 可再开新窗口）。"),
                 HelpItem(code: "⌘↩", note: "把当前行交给 AI；let 定义行用 AI 计算结果完成定义。"),
                 HelpItem(code: "⇧⌘T", note: "显示 / 隐藏底部函数面板与大型运算面板。"),
@@ -150,16 +151,19 @@ struct HelpView: View {
             footnote: "修改或删除任意一行后，下面所有行会自动重算；删掉定义行后，依赖它的 let 定义行会提示未定义，普通表达式则按符号化简显示。函数面板 / 大型运算面板点击按钮会把模板插入当前行光标处，填好占位框再计算。"
         ),
         HelpTopic(
-            title: "8 · 多笔记本与 .mcalc 格式",
+            title: "8 · 笔记本文件（.mcalc）",
             items: [
-                HelpItem(code: "⌘N / 侧栏 +", note: "新建笔记本，默认名「笔记本 1、2…」；或点侧边栏标题右侧的 + 号。"),
-                HelpItem(code: "侧栏右键", note: "重命名…、导出…、删除笔记本（至少保留一本；会先确认）。"),
-                HelpItem(code: "⇧⌘N 新建窗口", note: "两个窗口可同时开不同笔记本；所有窗口共享同一本地库，改动自动保存。"),
-                HelpItem(code: "导出 .mcalc", note: "UTF-8 JSON：format = mathcalc.notebook、version = 1、title、lines（每行 LaTeX，以及已有的 AI 答案 / 解答 / 追问记录）。"),
-                HelpItem(code: "导入 .mcalc", note: "⌘O 或侧栏菜单；分配新 id，标题重名自动加编号（「笔记 2」），不会覆盖已有笔记本。"),
-                HelpItem(code: "双击 .mcalc", note: "已注册到本 App；双击或用「打开方式」即可导入到当前窗口。")
+                HelpItem(code: "启动欢迎页", note: "打开 App 先看到欢迎页（不会直接进入空白编辑器）；点「新建文件」「打开文件…」或从左侧列表选择已有文件后，才能开始编辑。"),
+                HelpItem(code: "每本一个文件", note: "每个笔记本就是一个外部 `.mcalc` 文件（UTF-8 JSON：format = mathcalc.notebook、version = 1、title、lines，含已有的 AI 答案 / 解答 / 追问）；每次修改、Enter 换行、⌘↩、⌘S 都会写回文件，没有导出 / 导入。"),
+                HelpItem(code: "⌘S / ⇧⌘S", note: "⌘S 立即保存当前文件；⇧⌘S 另存为新的 `.mcalc` 文件并切换过去（原文件保留）。"),
+                HelpItem(code: "默认位置", note: "新建的文件放在 `~/MathCalc/`；启动默认记住上次打开的文件夹；首次启动新版本会把旧内部库里的笔记本自动迁成 `.mcalc` 文件。"),
+                HelpItem(code: "同目录列表", note: "侧栏列出当前文件所在目录的全部 `.mcalc` 文件，点击切换；在 Finder 里增删文件后切回 App 会自动刷新。"),
+                HelpItem(code: "⌘N / 侧栏 +", note: "在当前目录新建一本 `.mcalc`，默认名「笔记本 1、2…」。"),
+                HelpItem(code: "⌘O / 侧栏文件夹", note: "选择任意 `.mcalc` 文件打开；侧栏随之扫描该文件所在目录。"),
+                HelpItem(code: "双击 .mcalc", note: "已注册到本 App；Finder 双击或「打开方式」直接打开到当前窗口。"),
+                HelpItem(code: "侧栏右键", note: "重命名…（直接改磁盘文件名，重名自动加编号）、在 Finder 中显示、删除（移到废纸篓，可恢复）。")
             ],
-            footnote: "本地库位于沙箱容器 `Application Support/MathCalc/library.json`；首次启动时旧版单草稿会自动迁移成一本叫「草稿」的笔记本。导入的文件不会自动执行任何外部命令，只解析 LaTeX 文本与 AI 记录。"
+            footnote: "所有内容始终保存在你磁盘上的 `.mcalc` 文件里；修改自动写回，⌘S 可随时强制保存，没有导出概念。多个窗口可以各自打开不同文件。"
         )
     ]
 }

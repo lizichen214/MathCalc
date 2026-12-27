@@ -31,7 +31,7 @@ struct NotebookLine: Identifiable, Equatable {
 }
 
 extension NotebookLine {
-    /// 转成可持久化 / 可导出的存储记录（只留文本与 AI 结果，不含运行时求值状态）
+    /// 转成写进 `.mcalc` 文件的存储记录（只留文本与 AI 结果，不含运行时求值状态）
     var record: NotebookLineRecord {
         NotebookLineRecord(
             id: id,
@@ -53,33 +53,54 @@ extension NotebookLine {
     }
 }
 
-/// 单个窗口的笔记本会话：持有一本笔记本的行列表、本地逐行求值、AI 状态，
-/// 并读写共享的 `NotebookLibrary`（切换笔记本 = 换一组行并让 Web 重载）。
+/// 单个窗口的笔记本会话：当前打开的 `.mcalc` 文件 + 同目录文件列表 + 本地求值 + AI 状态。
+/// 数据始终存在外部文件里：每次编辑自动写回当前 `.mcalc`；切换文件只换当前窗口的文档。
 @MainActor
 final class NotebookStore: ObservableObject {
+    static let lastDirectoryKey = "workspace.lastDirectoryURL"
+
     @Published private(set) var lines: [NotebookLine] = []
     @Published var activeLineID: UUID?
-    /// 当前窗口正在编辑的笔记本 id
-    @Published private(set) var notebookID: UUID
-    /// 切换笔记本时自增；`NotebookView` 可据此重载（另有 `reloadWeb` 回调）
+    /// 当前 `.mcalc` 文件；nil 表示还没有落盘的空白笔记本（首次编辑会自动创建文件）
+    @Published private(set) var fileURL: URL?
+    /// 当前文件所在的目录（侧栏扫描该目录下的全部 `.mcalc`）
+    @Published private(set) var directory: URL
+    /// 同目录的 `.mcalc` 文件列表
+    @Published private(set) var files: [NotebookFileEntry] = []
+    /// 文件打开 / 保存错误的提示（ContentView 弹窗后清空）
+    @Published var errorMessage: String?
+    /// 切换文件时自增（另有 `reloadWeb` 回调让 Web 整页重载）
     @Published private(set) var sessionToken = UUID()
 
     /// 把最新状态推给 Web 笔记本（由 NotebookView 注入）
     var pushToWeb: (([NotebookLine]) -> Void)?
-    /// 切换笔记本 / 导入后让 Web 整页重载所有行（由 NotebookView 注入）
+    /// 切换文件后让 Web 整页重载所有行（由 NotebookView 注入）
     var reloadWeb: (([NotebookLine], UUID?) -> Void)?
 
-    let library: NotebookLibrary
     private let engine = WorkspaceEngine()
+    private let defaults: UserDefaults
+    private var documentID = UUID()
+    private var documentCreatedAt = Date()
 
-    init(library: NotebookLibrary, notebookID: UUID? = nil) {
-        let lib = library
-        let requested = notebookID.flatMap { lib.document(for: $0) != nil ? $0 : nil }
-        let target = requested ?? lib.lastActiveID ?? lib.notebooks.first?.id ?? lib.createNotebook()
-        self.library = lib
-        self.notebookID = target
-        loadNotebook(id: target, notifyWeb: false)
-        lib.setLastActive(target)
+    /// 启动时默认不打开任何文件（欢迎页：新建 / 打开 / 从侧栏选择）；只恢复上次使用的文件夹。
+    init(directory: URL? = nil, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        var initialDirectory = directory ?? NotebookFiles.defaultDirectory
+        if directory == nil,
+           let saved = defaults.string(forKey: Self.lastDirectoryKey),
+           FileManager.default.fileExists(atPath: saved) {
+            initialDirectory = URL(fileURLWithPath: saved, isDirectory: true)
+        }
+        self.directory = initialDirectory
+        try? NotebookFiles.ensureDirectory(initialDirectory)
+        files = NotebookFiles.scan(directory: initialDirectory)
+        fileURL = nil
+        lines = []
+        activeLineID = nil
+    }
+
+    var currentTitle: String {
+        fileURL.map { NotebookFiles.title(for: $0) } ?? "未打开文件"
     }
 
     var lineCount: Int { lines.count }
@@ -89,51 +110,177 @@ final class NotebookStore: ObservableObject {
         return lines.first { $0.id == activeLineID }
     }
 
-    // MARK: - 多笔记本
+    // MARK: - 打开 / 新建 / 切换 / 删除
 
-    /// 切到另一本笔记本（同一窗口内）；先落盘当前内容，再整页重载。
-    func openNotebook(_ id: UUID) {
-        guard id != notebookID, library.document(for: id) != nil else { return }
-        persist()
-        notebookID = id
-        library.setLastActive(id)
-        loadNotebook(id: id, notifyWeb: true)
-    }
-
-    /// ⌘N：新建一本空笔记本并立即打开。
-    @discardableResult
-    func createAndOpenNotebook() -> UUID {
-        persist()
-        let id = library.createNotebook()
-        notebookID = id
-        loadNotebook(id: id, notifyWeb: true)
-        return id
-    }
-
-    /// 把当前内存里的行内容立即写入本地库（导出 / 切换前保险用）。
-    func persistNow() {
-        persist()
-    }
-
-    private func loadNotebook(id: UUID, notifyWeb: Bool) {
-        let records = library.document(for: id)?.lines ?? []
-        var loaded = records.map { NotebookLine(record: $0) }
-        if loaded.isEmpty {
-            loaded = [NotebookLine(id: UUID(), latex: "")]
+    /// 打开一个 `.mcalc` 文件（同目录的其他文件随之出现在侧栏）；失败保留当前文档并报错。
+    func openFile(_ url: URL) {
+        let target = url.standardizedFileURL
+        if target == fileURL?.standardizedFileURL {
+            refreshFromDisk()
+            return
         }
+        guard FileManager.default.fileExists(atPath: target.path) else {
+            report(message: "找不到文件：\(target.lastPathComponent)")
+            return
+        }
+        if fileURL != nil { persist() }
+        if !tryLoad(url: target, notifyWeb: true) {
+            // 保留当前文档
+        }
+    }
+
+    /// ⌘N：在当前目录新建一本 `.mcalc` 文件并立即打开。
+    @discardableResult
+    func createAndOpenNotebook() -> URL? {
+        do {
+            try NotebookFiles.ensureDirectory(directory)
+            let title = NotebookFiles.nextDefaultTitle(in: directory)
+            let url = NotebookFiles.uniqueURL(forTitle: title, in: directory)
+            let doc = NotebookDocument(title: NotebookFiles.title(for: url), lines: [NotebookLineRecord(latex: "")])
+            try NotebookFiles.write(doc, to: url)
+            apply(doc: doc, url: url, notifyWeb: true)
+            return url
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    /// 重命名任意一个 `.mcalc`（实际改文件名，同时更新文件里的 title）；当前文档会跟着换 URL。
+    @discardableResult
+    func renameFile(at url: URL, to rawTitle: String) -> URL? {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return url }
+        let oldTitle = NotebookFiles.title(for: url)
+        let sanitized = NotebookFiles.sanitizedTitle(trimmed)
+        if sanitized == oldTitle { return url }
+
+        let dir = url.deletingLastPathComponent()
+        let destination = NotebookFiles.uniqueURL(forTitle: sanitized, in: dir, excluding: url)
+        guard destination.standardizedFileURL != url.standardizedFileURL else { return url }
+
+        let fm = FileManager.default
+        do {
+            do {
+                try fm.moveItem(at: url, to: destination)
+            } catch {
+                // 大小写仅变化的改名在大小写不敏感卷上可能失败：先挪到临时名再改
+                let temp = dir.appendingPathComponent(".rename-\(UUID().uuidString).mcalc")
+                try fm.moveItem(at: url, to: temp)
+                try fm.moveItem(at: temp, to: destination)
+            }
+            let wasCurrent = url.standardizedFileURL == fileURL?.standardizedFileURL
+            let newTitle = NotebookFiles.title(for: destination)
+            if wasCurrent {
+                fileURL = destination
+                rememberDirectory()
+                try? NotebookFiles.write(currentDocument(), to: destination)
+            } else if var doc = try? NotebookFiles.read(from: destination) {
+                doc.title = newTitle
+                try? NotebookFiles.write(doc, to: destination)
+            }
+            files = NotebookFiles.scan(directory: dir)
+            return destination
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    /// 删除一个 `.mcalc`（移到废纸篓）；如果删的是当前文件，切到同目录剩余文件，没有就回到空白。
+    func deleteFile(at url: URL) {
+        let target = url.standardizedFileURL
+        let wasCurrent = target == fileURL?.standardizedFileURL
+        let fm = FileManager.default
+        do {
+            if fm.fileExists(atPath: target.path) {
+                if target.path.hasPrefix(fm.temporaryDirectory.path) {
+                    try fm.removeItem(at: target)
+                } else {
+                    do {
+                        try fm.trashItem(at: target, resultingItemURL: nil)
+                    } catch {
+                        try fm.removeItem(at: target)
+                    }
+                }
+            }
+        } catch {
+            report(error)
+            return
+        }
+        if wasCurrent {
+            fileURL = nil
+            lines = []
+            activeLineID = nil
+        }
+        files = NotebookFiles.scan(directory: directory)
+    }
+
+    /// 外部改动（Finder 里增删文件、切回 App）时重扫同目录；当前文件被删则跟着切换。
+    func refreshFromDisk() {
+        try? NotebookFiles.ensureDirectory(directory)
+        let latest = NotebookFiles.scan(directory: directory)
+        if let current = fileURL, !FileManager.default.fileExists(atPath: current.path) {
+            // 当前文件被外部删除 / 改名：回到欢迎页（不自动打开别的文件）
+            fileURL = nil
+            lines = []
+            activeLineID = nil
+            files = latest
+            return
+        }
+        files = latest
+        if let current = fileURL, let index = files.firstIndex(where: { $0.url.standardizedFileURL == current.standardizedFileURL }) {
+            // 当前文档的行数 / 时间以内存为准（可能刚编辑过）
+            files[index] = NotebookFileEntry(
+                url: current,
+                title: NotebookFiles.title(for: current),
+                lineCount: lines.count,
+                modifiedAt: files[index].modifiedAt
+            )
+        }
+    }
+
+    @discardableResult
+    private func tryLoad(url: URL, notifyWeb: Bool) -> Bool {
+        do {
+            let doc = try NotebookFiles.read(from: url)
+            apply(doc: doc, url: url, notifyWeb: notifyWeb)
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    private func apply(doc: NotebookDocument, url: URL, notifyWeb: Bool) {
+        let dir = url.deletingLastPathComponent()
+        directory = dir
+        files = NotebookFiles.scan(directory: dir)
+        fileURL = url
+        documentID = doc.id
+        documentCreatedAt = doc.createdAt
+        var loaded = doc.lines.map { NotebookLine(record: $0) }
+        if loaded.isEmpty { loaded = [NotebookLine(id: UUID(), latex: "")] }
         lines = loaded
         recomputeOutcomes()
         activeLineID = loaded.first?.id
+        rememberDirectory()
         if notifyWeb {
             sessionToken = UUID()
             reloadWeb?(lines, activeLineID)
         }
     }
 
+    private func rememberDirectory() {
+        defaults.set(directory.path, forKey: Self.lastDirectoryKey)
+    }
+
     // MARK: - Web 编辑区 → 状态
 
     /// Web 每次改字、增删行后把完整列表发来：按 id 保留已有行（AI 结果在文本未变时保留），重新逐行求值并推回结果。
     func handleSync(_ raw: [(id: UUID, latex: String)]) {
+        // 没有打开文件时不能编辑（欢迎页没有输入区）
+        guard fileURL != nil else { return }
         var existing = Dictionary(uniqueKeysWithValues: lines.map { ($0.id, $0) })
         var next: [NotebookLine] = []
         for item in raw {
@@ -165,7 +312,7 @@ final class NotebookStore: ObservableObject {
 
     /// 执行前用最新文本对齐（防止编辑防抖尚未同步）
     func updateLatex(id: UUID, latex: String) {
-        guard let index = lines.firstIndex(where: { $0.id == id }) else { return }
+        guard fileURL != nil, let index = lines.firstIndex(where: { $0.id == id }) else { return }
         guard lines[index].latex != latex else { return }
         lines[index].latex = latex
         lines[index].resetAI()
@@ -261,7 +408,7 @@ final class NotebookStore: ObservableObject {
 
     // MARK: - 追问记录
 
-    /// 一轮追问成功返回后落库：用户问题 + AI 回答（失败不调用，问题留在输入框里重试）
+    /// 一轮追问成功返回后落盘：用户问题 + AI 回答（失败不调用，问题留在输入框里重试）
     func appendChatTurn(id: UUID, question: String, reply: AIService.ChatReply) {
         guard let index = lines.firstIndex(where: { $0.id == id }) else { return }
         let reasoning = reply.reasoning?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -287,9 +434,80 @@ final class NotebookStore: ObservableObject {
         persist()
     }
 
-    // MARK: - 持久化
+    // MARK: - 自动写回 .mcalc
+
+    /// 把内存里的最新内容立即写回当前文件（只在已打开文件时有效）。
+    func persistNow() {
+        persist()
+    }
+
+    /// ⇧⌘S 另存为：把当前内容写到新位置并切换到这个新文件（原文件保留）。
+    @discardableResult
+    func saveAs(to url: URL) -> Bool {
+        guard fileURL != nil else { return false }
+        var target = url
+        if target.pathExtension.lowercased() != NotebookFiles.extensionName {
+            target = target.appendingPathExtension(NotebookFiles.extensionName)
+        }
+        let title = NotebookFiles.title(for: target)
+        let doc = currentDocument(title: title)
+        do {
+            try NotebookFiles.write(doc, to: target)
+            let oldActive = activeLineID
+            apply(doc: doc, url: target, notifyWeb: false)
+            if let oldActive, lines.contains(where: { $0.id == oldActive }) {
+                activeLineID = oldActive
+            }
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
 
     private func persist() {
-        library.updateLines(id: notebookID, lines: lines.map(\.record))
+        guard let url = fileURL else { return }
+        do {
+            try NotebookFiles.write(currentDocument(), to: url)
+            refreshCurrentEntry()
+        } catch {
+            report(error)
+        }
+    }
+
+    private func currentDocument(title: String? = nil) -> NotebookDocument {
+        NotebookDocument(
+            id: documentID,
+            title: title ?? currentTitle,
+            lines: lines.map(\.record),
+            createdAt: documentCreatedAt,
+            updatedAt: Date()
+        )
+    }
+
+    private func refreshCurrentEntry() {
+        guard let url = fileURL else { return }
+        let entry = NotebookFileEntry(
+            url: url,
+            title: NotebookFiles.title(for: url),
+            lineCount: lines.count,
+            modifiedAt: Date()
+        )
+        if let index = files.firstIndex(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
+            files[index] = entry
+        } else {
+            files = NotebookFiles.scan(directory: directory)
+        }
+    }
+
+    private func report(_ error: Error) {
+        report(message: error.localizedDescription)
+    }
+
+    private func report(message: String) {
+        AILog.write("file error: \(message)")
+        if errorMessage == nil {
+            errorMessage = message
+        }
     }
 }

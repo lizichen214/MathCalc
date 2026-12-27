@@ -26,6 +26,12 @@
 	<string>public.app-category.education</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>MathCalc 需要在你选择的位置读写 .mcalc 笔记本文件。</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>MathCalc 需要访问桌面上的 .mcalc 笔记本文件。</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>MathCalc 需要访问下载文件夹里的 .mcalc 笔记本文件。</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -53,7 +59,7 @@
 			<key>CFBundleTypeName</key>
 			<string>MathCalc 笔记本</string>
 			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
+			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>

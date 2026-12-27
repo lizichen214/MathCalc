@@ -5,8 +5,10 @@ import AppKit
 struct NotebookActions {
     var newNotebook: () -> Void = {}
     var newWindow: () -> Void = {}
-    var importNotebook: () -> Void = {}
-    var exportNotebook: () -> Void = {}
+    var openDocument: () -> Void = {}
+    var save: () -> Void = {}
+    var saveAs: () -> Void = {}
+    var canSave: Bool = false
 }
 
 private struct NotebookActionsKey: FocusedValueKey {
@@ -20,7 +22,7 @@ extension FocusedValues {
     }
 }
 
-/// 文件菜单：⌘N 新建笔记本、⇧⌘N 新建窗口、⌘O 导入、⌘S 导出当前笔记本。
+/// 文件菜单：⌘N 新建笔记本、⇧⌘N 新建窗口、⌘O 打开 `.mcalc`、⌘W 关闭窗口。
 struct NotebookCommands: Commands {
     @FocusedValue(\.notebookActions) private var actions
 
@@ -33,7 +35,7 @@ struct NotebookCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(actions == nil)
             Divider()
-            Button("导入笔记本…") { actions?.importNotebook() }
+            Button("打开笔记本…") { actions?.openDocument() }
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(actions == nil)
             Divider()
@@ -44,9 +46,12 @@ struct NotebookCommands: Commands {
             .keyboardShortcut("w", modifiers: .command)
         }
         CommandGroup(replacing: .saveItem) {
-            Button("导出当前笔记本…") { actions?.exportNotebook() }
+            Button("保存") { actions?.save() }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(actions == nil)
+                .disabled(actions?.canSave != true)
+            Button("另存为…") { actions?.saveAs() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(actions?.canSave != true)
         }
     }
 }

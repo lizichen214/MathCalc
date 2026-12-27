@@ -1,9 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// 主窗口三栏：左「笔记本列表」· 中「LaTeX 多行笔记本」· 右「AI 解答」（可隐藏）。
+/// 主窗口三栏：左「同目录笔记本文件」· 中「LaTeX 多行笔记本」· 右「AI 解答」（可隐藏）。
 struct ContentView: View {
-    let library: NotebookLibrary
     @StateObject private var store: NotebookStore
     @StateObject private var ai = AIService()
     @StateObject private var notebook = NotebookController()
@@ -11,27 +10,24 @@ struct ContentView: View {
     @State private var showAI = true
     @State private var showTools = true
     @State private var showHelp = false
-    @State private var fileError: String?
 
-    init(library: NotebookLibrary) {
-        self.library = library
-        _store = StateObject(wrappedValue: NotebookStore(library: library))
+    init() {
+        _store = StateObject(wrappedValue: NotebookStore())
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 NotebookSidebar(
-                    library: library,
                     store: store,
-                    onSelect: { selectNotebook($0) },
+                    onSelect: { openFile($0) },
                     onNew: { newNotebook() },
-                    onImport: { importNotebook() },
-                    onExport: { exportNotebook(id: $0) },
-                    onRename: { library.renameNotebook(id: $0, title: $1) },
-                    onDelete: { deleteNotebook($0) }
+                    onOpen: { openPanel() },
+                    onRename: { url, title in _ = store.renameFile(at: url, to: title) },
+                    onDelete: { deleteFile($0) },
+                    onReveal: { revealInFinder($0) }
                 )
-                .frame(width: 212)
+                .frame(width: 222)
 
                 Divider()
 
@@ -50,7 +46,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if showTools {
+            if showTools && store.fileURL != nil {
                 Divider()
                 ToolDockView { latex in
                     notebook.insert(latex)
@@ -66,25 +62,30 @@ struct ContentView: View {
             HelpView()
         }
         .alert("笔记本文件错误", isPresented: fileErrorPresented) {
-            Button("好", role: .cancel) { fileError = nil }
+            Button("好", role: .cancel) { store.errorMessage = nil }
         } message: {
-            Text(fileError ?? "")
+            Text(store.errorMessage ?? "")
         }
         .onOpenURL { url in
-            importNotebook(from: url)
+            openFile(url)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            store.refreshFromDisk()
         }
         .focusedSceneValue(\.notebookActions, NotebookActions(
             newNotebook: { newNotebook() },
             newWindow: { openWindow(id: "main") },
-            importNotebook: { importNotebook() },
-            exportNotebook: { exportNotebook(id: store.notebookID) }
+            openDocument: { openPanel() },
+            save: { store.persistNow() },
+            saveAs: { saveAsPanel() },
+            canSave: store.fileURL != nil
         ))
     }
 
     private var fileErrorPresented: Binding<Bool> {
         Binding(
-            get: { fileError != nil },
-            set: { if !$0 { fileError = nil } }
+            get: { store.errorMessage != nil },
+            set: { if !$0 { store.errorMessage = nil } }
         )
     }
 
@@ -97,12 +98,62 @@ struct ContentView: View {
                 .padding(.top, 14)
                 .padding(.bottom, 10)
 
-            NotebookView(store: store, controller: notebook) { id, latex in
-                askAI(for: id, latex: latex)
+            if store.fileURL == nil {
+                welcomeView
+            } else {
+                NotebookView(store: store, controller: notebook) { id, latex in
+                    askAI(for: id, latex: latex)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// 未打开文件时的欢迎页：必须先新建 / 打开 / 从侧栏选文件，才能进入编辑区。
+    private var welcomeView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.text")
+                .font(.system(size: 42, weight: .light))
+                .foregroundStyle(Color.accentColor)
+            Text("新建或打开一个笔记本")
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
+            Text("每个笔记本就是一个 .mcalc 文件，保存在当前文件夹；\n新建或打开文件后才能开始编辑。")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+            HStack(spacing: 10) {
+                Button {
+                    newNotebook()
+                } label: {
+                    Label("新建文件", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                Button {
+                    openPanel()
+                } label: {
+                    Label("打开文件…", systemImage: "folder")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            }
+            .padding(.top, 4)
+            Text("⌘N 新建 · ⌘O 打开 · 也可以从左侧选择同目录的已有文件")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.tertiary)
+                .padding(.top, 4)
+            Text(store.directory.path)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(store.directory.path)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(40)
     }
 
     private var header: some View {
@@ -113,9 +164,12 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("MathCalc")
                     .font(.system(size: 19, weight: .bold, design: .rounded))
-                Text("Enter 换行 · ⌘↩ 交给 AI · let x = … 定义")
+                Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(subtitle)
             }
             Spacer(minLength: 8)
 
@@ -150,79 +204,68 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 笔记本切换 / 新建 / 删除
+    private var subtitle: String {
+        if let url = store.fileURL {
+            return "\(url.path) · 自动保存"
+        }
+        return "未打开文件 · 新建或打开 .mcalc 后开始编辑"
+    }
+
+    // MARK: - 文件操作
 
     private func newNotebook() {
         if ai.isRunning { ai.cancel() }
         store.createAndOpenNotebook()
     }
 
-    private func selectNotebook(_ id: UUID) {
-        guard id != store.notebookID else { return }
+    private func openFile(_ url: URL) {
         if ai.isRunning { ai.cancel() }
-        store.openNotebook(id)
+        store.openFile(url)
     }
 
-    private func deleteNotebook(_ id: UUID) {
-        guard library.notebooks.count > 1 else { return }
-        let wasCurrent = id == store.notebookID
-        if wasCurrent, ai.isRunning { ai.cancel() }
-        let fallback = library.deleteNotebook(id: id)
-        if wasCurrent, let fallback {
-            store.openNotebook(fallback)
+    private func saveAsPanel() {
+        guard store.fileURL != nil else { return }
+        let panel = NSSavePanel()
+        panel.title = "另存为"
+        panel.message = "把当前笔记本另存为新的 .mcalc 文件"
+        panel.allowedContentTypes = [NotebookDocument.contentType]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "\(store.currentTitle).mcalc"
+        panel.directoryURL = store.directory
+        if panel.runModal() == .OK, let url = panel.url {
+            store.saveAs(to: url)
         }
     }
 
-    // MARK: - 导入 / 导出（.mcalc）
-
-    private func importNotebook() {
+    private func openPanel() {
+        if ai.isRunning { ai.cancel() }
         let panel = NSOpenPanel()
-        panel.title = "导入 MathCalc 笔记本"
+        panel.title = "打开 MathCalc 笔记本"
+        panel.message = "选择一个 .mcalc 文件"
         panel.allowedContentTypes = [NotebookDocument.contentType]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
+        panel.directoryURL = store.fileURL?.deletingLastPathComponent() ?? store.directory
         if panel.runModal() == .OK, let url = panel.url {
-            importNotebook(from: url)
+            openFile(url)
         }
     }
 
-    private func importNotebook(from url: URL) {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let id = try library.importNotebook(from: url)
-            AILog.write("import ok file=\(url.lastPathComponent) title=\(library.document(for: id)?.title ?? "")")
-            selectNotebook(id)
-        } catch {
-            AILog.write("import fail file=\(url.lastPathComponent) err=\(error.localizedDescription)")
-            fileError = error.localizedDescription
+    private func deleteFile(_ url: URL) {
+        if let current = store.fileURL,
+           current.standardizedFileURL == url.standardizedFileURL,
+           ai.isRunning {
+            ai.cancel()
         }
+        store.deleteFile(at: url)
     }
 
-    private func exportNotebook(id: UUID) {
-        if id == store.notebookID {
-            store.persistNow()
-        }
-        guard let doc = library.document(for: id) else { return }
-        let panel = NSSavePanel()
-        panel.title = "导出 MathCalc 笔记本"
-        panel.allowedContentTypes = [NotebookDocument.contentType]
-        let safeTitle = doc.title
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-        panel.nameFieldStringValue = "\(safeTitle.isEmpty ? "笔记本" : safeTitle).\(NotebookDocument.fileExtension)"
-        panel.canCreateDirectories = true
-        if panel.runModal() == .OK, let url = panel.url {
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            do {
-                try library.exportNotebook(id: id, to: url)
-                AILog.write("export ok title=\(doc.title) to=\(url.lastPathComponent)")
-            } catch {
-                AILog.write("export fail title=\(doc.title) err=\(error.localizedDescription)")
-                fileError = error.localizedDescription
-            }
+    private func revealInFinder(_ url: URL?) {
+        if let url {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.open(store.directory)
         }
     }
 

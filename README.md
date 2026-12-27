@@ -2,7 +2,7 @@
 
 全能数学计算器的 macOS 原生应用。交互范式是 **LaTeX 数学笔记本**：每行一次运算或提问，本地引擎即时求值（右下角主题色精确值 + 灰色小数近似），搞不定的行按 `⌘↩` 交给 DeepSeek AI，以 JSON 返回「答案 + 解答」。
 
-当前版本：**v1.5.1**（多行 LaTeX 笔记本 + `let` 定义语法 / 冒号与 `meet` 约束定义 + 联立大括号（Shift+Enter 展开，多式子联立交 AI）+ 右侧 AI 解答与追问 AI + 本地代数式化简（两项显示）+ **多笔记本 / 多窗口 / `.mcalc` 导入导出** + 函数面板 + 大型运算面板 + 怎么用语法速查）
+当前版本：**v1.6.0**（多行 LaTeX 笔记本 + `let` 定义语法 / 冒号与 `meet` 约束定义 + 联立大括号（Shift+Enter 展开，多式子联立交 AI）+ 右侧 AI 解答与追问 AI + 本地代数式化简（两项显示）+ **每本一个外部 `.mcalc` 文件（欢迎页 / 双击打开 / 同目录扫描 / 自动保存 + ⌘S / ⇧⌘S）** + 函数面板 + 大型运算面板 + 怎么用语法速查）
 
 ## 下载
 
@@ -24,9 +24,12 @@
 | 怎么用（语法速查） | 标题栏问号「怎么用」或 `⌘/`：打开的帮助面板收录全部语法（`let` 三种写法、普通 `=` 是方程、交 AI、快捷键），以后新增语法继续加进去 |
 | 函数面板（底部左侧） | 分 9 类网格列出**全部本地可计算的 45 个内置函数**（含别名）与 4 个常量；点击在**当前行光标处**插入 LaTeX 模板（`#?` 是可填占位框），如 `sin`、`√`、`log₂`、`nCr`、`π` |
 | 大型运算面板（底部右侧） | 「大运算符」：定积分 / 不定积分 / 导数 / 二阶导 / 偏导数 / 极限 / 求和 / 求积；「常用 AI 运算」：解方程 / 解不等式 / 方程组 / 化简 / 因式分解 / 展开 / 隐函数求导 / 泰勒展开。点击插入模板，填好后 `⌘↩` 交给 AI |
-| 多笔记本 | `⌘N`：新建一本空笔记本，出现在左侧栏并切换过去；点击侧栏切换，右键可重命名 / 导出 / 删除（至少保留一本，删除前确认）。新笔记本默认名「笔记本 1、2…」，重名自动编号 |
-| 多窗口 | `⇧⌘N` 或「文件 → 新建窗口」：每个窗口可各自选不同笔记本，多个窗口共享同一本地库，编辑即落盘 |
-| 导入 / 导出 `.mcalc` | `⌘O` 导入、`⌘S` 导出当前笔记本（侧栏菜单 / 右键也可）；`.mcalc` 是 UTF-8 JSON，含标题、每行 LaTeX 及已有的 AI 答案 / 解答 / 追问；导入分配新 id、标题重名自动加编号，不覆盖已有笔记本；`.mcalc` 已注册到 App，双击即可导入 |
+| 启动 / 未打开文件 | 打开 App 先显示欢迎页（新建文件 / 打开文件…，侧栏列同目录已有文件）；**新建或打开文件后才能进入编辑区**，没有未落盘的空白编辑器 |
+| 笔记本即文件 | 每个笔记本就是一个外部 `.mcalc` 文件（UTF-8 JSON）；编辑、`Enter` 换行、`⌘↩`、`⌘S` 都会写回，没有导出 / 导入；新文件默认建在 `~/MathCalc/` |
+| 同目录列表 | 左侧栏列出当前文件所在目录的全部 `.mcalc` 文件，点击切换；在 Finder 里增删文件后切回 App 会自动刷新。右键可重命名（直接改文件名）、在 Finder 中显示、删除（移到废纸篓，可恢复） |
+| 打开 / 双击 | `⌘O` 或侧栏文件夹按钮选择任意 `.mcalc` 文件（侧栏随之切到该目录）；`.mcalc` 已注册到 App，Finder 里双击直接打开到当前窗口 |
+| 保存 / 另存为 | `⌘S` 立即保存当前文件；`⇧⌘S` 另存为新的 `.mcalc` 文件并切换过去（原文件保留） |
+| 多窗口 | `⇧⌘N` 或「文件 → 新建窗口」：每个窗口可各自打开不同 `.mcalc` 文件 |
 | 撤销 | `⌘Z` |
 
 ### 一行能是什么
@@ -55,7 +58,7 @@
 - **改一行、删一行，下面全部重算**：删掉 `let f(x) = …` 后，下面 `f(3)` 立即变成 `f 未定义`。
 - **AI 回填定义**：`let` 行本地算不了时，`⌘↩` 让 AI 算，答案解析后自动成为定义（修改该行会清空 AI 结果并重算）；冒号 / `meet` 形式若 AI 给多解（如 `\pm 2`），答案照常显示但不会绑定成单一变量。
 - 内置函数 / 常量名（`\sin`、`\pi`、`e`…）不能重定义。
-- 每行的文本、AI 答案、解答与追问记录会自动保存到本地库 `Application Support/MathCalc/library.json`（沙箱容器内），重启后还在；首次启动时旧版单草稿自动迁移成一本「草稿」笔记本。
+- 每行的文本、AI 答案、解答与追问记录会实时写回当前 `.mcalc` 文件（`Enter` / `⌘↩` / `⌘S` 都会立即落盘）。打开 App 停在欢迎页，点「新建文件」（`⌘N`，在 `~/MathCalc/` 创建「笔记本 N.mcalc」）、「打开文件…」（`⌘O`）或从侧栏选择已有文件后才进入编辑；`⇧⌘S` 可另存为。首次启动新版本会把旧版内部库（`library.json`）里的笔记本自动迁成 `~/MathCalc/*.mcalc`，并恢复上次使用的文件夹。
 
 ### AI 返回格式
 
@@ -80,10 +83,11 @@
 | 展开 / 追加联立大括号 | `Shift+Enter`（普通行变联立块；大括号内加一条式子；`Tab` 切换式子，空式子 `Backspace` 删除） |
 | 用 AI 计算当前行 | `⌘↩` |
 | 删除空行并回到上一行 | `Backspace`（光标在空行时） |
-| 新建笔记本 | `⌘N`（侧栏出现并切换） |
+| 新建笔记本 | `⌘N`（在当前目录新建 `.mcalc` 并切换） |
 | 新建窗口 | `⇧⌘N` |
 | 关闭窗口 | `⌘W` |
-| 导入 / 导出 `.mcalc` | `⌘O` / `⌘S` |
+| 打开 `.mcalc`（双击也可） | `⌘O` |
+| 保存 / 另存为 | `⌘S` / `⇧⌘S` |
 | 撤销 / 重做 | `⌘Z` / `⇧⌘Z` |
 | 显示 / 隐藏 AI 面板 | `⇧⌘A` 或标题栏按钮 |
 | 显示 / 隐藏底部工具面板（函数 + 大型运算） | `⇧⌘T` 或标题栏按钮 |
@@ -163,21 +167,21 @@ swiftc -O Tests/web/notebook_check.swift -o .build/notebook-check -framework App
 swiftc -O Tests/web/wkcheck.swift -o .build/wkcheck -framework AppKit -framework WebKit
 .build/wkcheck "/Applications/MathCalc.app/Contents/Resources/Web/answer.html"
 
-# 6) 笔记本格式 / 多本库测试（.mcalc 编解码、旧草稿迁移、新建/重命名/删除、导入去重）
+# 6) 笔记本格式 / 外部文件测试（.mcalc 编解码、命名 / 扫描、坏文件、旧库迁移）
 swiftc -O MathCalc/Services/AIChat.swift MathCalc/Notebook/NotebookFormat.swift \
-  MathCalc/Notebook/NotebookLibrary.swift Tests/notebook-library/main.swift \
-  -o .build/notebook-library-tests && .build/notebook-library-tests
+  MathCalc/Notebook/NotebookFiles.swift Tests/notebook-files/main.swift \
+  -o .build/notebook-files-tests && .build/notebook-files-tests
 
-# 7) 笔记本会话 / 多本切换测试（store 新建 / 切换 / 重载回调 / AI 状态持久化 / 改定义重算）
+# 7) 笔记本会话 / 文件模式测试（自动建文件、切换 / 重命名 / 删除、外部刷新、AI 写回、换目录）
 swiftc -O MathCalc/Core/*.swift MathCalc/Services/AIConfig.swift MathCalc/Services/DeepSeekClient.swift \
   MathCalc/Services/AIPrompt.swift MathCalc/Services/AIResultParser.swift MathCalc/Services/AIChat.swift \
   MathCalc/Services/AIService.swift MathCalc/Services/AILog.swift MathCalc/Services/KeychainStore.swift \
-  MathCalc/Notebook/NotebookFormat.swift MathCalc/Notebook/NotebookLibrary.swift \
+  MathCalc/Notebook/NotebookFormat.swift MathCalc/Notebook/NotebookFiles.swift \
   MathCalc/Notebook/NotebookStore.swift Tests/notebook-store/main.swift \
   -o .build/notebook-store-tests && .build/notebook-store-tests
 ```
 
-当前测试数：核心 **442** 条、AI 客户端 **95** 条、渲染器 **19** 条、笔记本页面 **101** 条、笔记本格式 / 库 **48** 条、笔记本会话 / 多本切换 **36** 条。
+当前测试数：核心 **442** 条、AI 客户端 **95** 条、渲染器 **19** 条、笔记本页面 **101** 条、笔记本格式 / 文件 **44** 条、笔记本会话 / 外部文件 **81** 条。
 
 ## 工程信息
 
@@ -186,13 +190,13 @@ swiftc -O MathCalc/Core/*.swift MathCalc/Services/AIConfig.swift MathCalc/Servic
 | 工程 / Scheme | `MathCalc.xcodeproj` / `MathCalc`（Scheme 已共享） |
 | Bundle ID | `devplaceholder.TBPN5196.mathcalc` |
 | 最低系统 | macOS 15.0（开发机 26.6.2，Xcode 27.3） |
-| 沙箱权限 | `app-sandbox` + `network.client` |
+| 沙箱 / 权限 | 非沙箱（直接读写磁盘上的 `.mcalc` 文件；Info.plist 提供 Documents / Desktop / Downloads 用途说明） |
 | 源码纳入方式 | `PBXFileSystemSynchronizedRootGroup`：`MathCalc/` 下新增 `.swift` 文件自动进 target |
 | Web 资源 | 顶层 `Web/` 目录以 folder reference 整体拷入 `Contents/Resources/Web/`（约 1.8 MB） |
 | App 图标 | `Resources/AppIcon.icns`（`Resources/AppIcon-1024.png` 为 1024 源图；`CFBundleIconFile = AppIcon`） |
-| Info.plist | `Resources/Info.plist`（显式设置，含 `CFBundleIconFile`；`GENERATE_INFOPLIST_FILE = NO`；导出 `.mcalc` 类型 `com.mathcalc.notebook`） |
-| 诊断日志 | 容器 `Data/tmp/mathcalc-ai.log`（`notebook ready`、`answer render`、AI 请求摘要；不记 Key） |
-| 笔记本库 | 容器 `Application Support/MathCalc/library.json`；导出格式 `.mcalc`（`mathcalc.notebook` v1 JSON） |
+| Info.plist | `Resources/Info.plist`（显式设置，含 `CFBundleIconFile`；`GENERATE_INFOPLIST_FILE = NO`；`.mcalc` 文档类型 `com.mathcalc.notebook`，角色 Editor） |
+| 诊断日志 | 临时目录 `mathcalc-ai.log`（`notebook ready`、`answer render`、AI 请求摘要、文件错误；不记 Key） |
+| 笔记本文件 | 外部 `.mcalc`（`mathcalc.notebook` v1 JSON）；新建默认写 `~/MathCalc/`；旧内部库首次启动自动迁移 |
 
 ## 目录结构
 
@@ -200,7 +204,7 @@ swiftc -O MathCalc/Core/*.swift MathCalc/Services/AIConfig.swift MathCalc/Servic
 MathCalc/
 ├── MathCalc.xcodeproj/              # 手写 pbxproj（objectVersion 90）+ 共享 scheme
 ├── MathCalc/
-│   ├── App/MathCalcApp.swift / NotebookCommands.swift   # 多窗口 + 文件菜单（⌘N / ⇧⌘N / ⌘O / ⌘S）
+│   ├── App/MathCalcApp.swift / NotebookCommands.swift   # 多窗口 + 文件菜单（⌘N / ⇧⌘N / ⌘O / ⌘W）+ 旧库 / 配置迁移
 │   ├── Core/                        # 只依赖 Foundation
 │   │   ├── Tokenizer.swift / Parser.swift / Expression.swift / Builtins.swift / Evaluator.swift / MathEngine.swift   # 纯文本表达式引擎（保留）
 │   │   ├── LaTeXParser.swift        # LaTeX 子集 → MathStatement / Expression
@@ -215,14 +219,14 @@ MathCalc/
 │   │   ├── AIChat.swift             # 追问记录 AIChatMessage（Codable：user/assistant + reasoning + date）
 │   │   └── KeychainStore.swift / AILog.swift
 │   ├── Notebook/
-│   │   ├── NotebookStore.swift      # 单个窗口的会话：行模型 + 求值 + AI 状态 + 追问；切换笔记本
-│   │   ├── NotebookLibrary.swift    # 多本库（共享）：新建/重命名/删除/导入导出 + 本地持久化 + 旧草稿迁移
+│   │   ├── NotebookStore.swift      # 单个窗口的会话：当前 .mcalc 自动读写 + 同目录列表 + 求值 + AI 状态 + 追问
+│   │   ├── NotebookFiles.swift      # 外部文件：扫描目录 / 命名去重 / 读写校验 / 旧内部库迁移
 │   │   ├── NotebookFormat.swift     # .mcalc 文档格式（JSON：title + lines + AI 结果/追问）
-│   │   ├── NotebookView.swift       # WKWebView 桥接（含 insertTemplate / 切换笔记本重载）
+│   │   ├── NotebookView.swift       # WKWebView 桥接（含 insertTemplate / 切换文件重载）
 │   │   └── NotebookController.swift # 工具面板 → 当前行插入
 │   └── UI/
 │       ├── ContentView.swift        # 三栏布局
-│       ├── NotebookSidebar.swift    # 左栏：多笔记本列表（切换 / 新建 / 重命名 / 删除 / 导入导出）
+│       ├── NotebookSidebar.swift    # 左栏：同目录 .mcalc 列表（切换 / 新建 / 打开 / 重命名 / 删除 / 在 Finder 中显示）
 │       ├── AIPanelView.swift        # 右栏：答案 + 解答 + 思考过程 + 追问输入
 │       ├── AIAnswerView.swift       # WKWebView 渲染 Markdown+KaTeX（可回报内容高度）
 │       ├── AIFollowUpViews.swift    # 追问气泡 + 自适应高度回答视图 + 思考过程折叠
@@ -246,8 +250,8 @@ MathCalc/
 ├── Tests/
 │   ├── main.swift                   # 核心 442 条
 │   ├── ai-client/main.swift         # AI 客户端 95 条
-│   ├── notebook-library/main.swift  # 笔记本格式 / 库 48 条
-│   ├── notebook-store/main.swift    # 笔记本会话 / 多本切换 36 条
+│   ├── notebook-files/main.swift    # 笔记本格式 / 外部文件 44 条
+│   ├── notebook-store/main.swift    # 笔记本会话 / 外部文件 81 条
 │   └── web/                         # renderer.test.js / notebook_check.js / notebook_check.swift / wkcheck.swift
 ├── docs/PLAN.md                     # 方案与路线图（v1.1 补充 let 语法）
 ├── CHANGELOG.md

@@ -1,19 +1,18 @@
 import SwiftUI
 
-/// 左侧栏：多本笔记本列表（点击切换；右键重命名 / 导出 / 删除；顶部 + 新建；菜单导入导出）。
+/// 左侧栏：列出当前 `.mcalc` 文件同目录的全部笔记本文件（点击切换；右键重命名 / 在 Finder 中显示 / 删除）。
 struct NotebookSidebar: View {
-    @ObservedObject var library: NotebookLibrary
     @ObservedObject var store: NotebookStore
-    let onSelect: (UUID) -> Void
+    let onSelect: (URL) -> Void
     let onNew: () -> Void
-    let onImport: () -> Void
-    let onExport: (UUID) -> Void
-    let onRename: (UUID, String) -> Void
-    let onDelete: (UUID) -> Void
+    let onOpen: () -> Void
+    let onRename: (URL, String) -> Void
+    let onDelete: (URL) -> Void
+    let onReveal: (URL?) -> Void
 
-    @State private var renameTarget: NotebookDocument?
+    @State private var renameTarget: NotebookFileEntry?
     @State private var renameText = ""
-    @State private var deleteTarget: NotebookDocument?
+    @State private var deleteTarget: NotebookFileEntry?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -21,8 +20,12 @@ struct NotebookSidebar: View {
 
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(library.notebooks) { doc in
-                        notebookRow(doc)
+                    if store.files.isEmpty {
+                        emptyHint
+                    } else {
+                        ForEach(store.files) { entry in
+                            fileRow(entry)
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -34,16 +37,16 @@ struct NotebookSidebar: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .controlBackgroundColor))
-        .alert("删除笔记本？", isPresented: deletePresented) {
+        .alert("删除笔记本文件？", isPresented: deletePresented) {
             Button("取消", role: .cancel) { deleteTarget = nil }
             Button("删除", role: .destructive) {
                 if let target = deleteTarget {
-                    onDelete(target.id)
+                    onDelete(target.url)
                 }
                 deleteTarget = nil
             }
         } message: {
-            Text("「\(deleteTarget?.title ?? "")」里的所有行与 AI 记录都会被删除，且无法恢复。")
+            Text("「\(deleteTarget?.title ?? "").mcalc」会被移到废纸篓，可在废纸篓里恢复。")
         }
     }
 
@@ -61,13 +64,28 @@ struct NotebookSidebar: View {
         )
     }
 
+    private var emptyHint: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("这个文件夹里还没有 .mcalc 文件")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text("⌘N 新建一本，或 ⌘O 打开已有文件。")
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 12)
+    }
+
     // MARK: - 顶部
 
     private var header: some View {
         HStack(spacing: 4) {
-            Label("笔记本", systemImage: "book.closed")
+            Label("笔记本", systemImage: "folder")
                 .font(.headline)
             Spacer(minLength: 4)
+
             Button {
                 onNew()
             } label: {
@@ -79,11 +97,27 @@ struct NotebookSidebar: View {
             .buttonStyle(.borderless)
             .help("新建笔记本（⌘N）")
 
+            Button {
+                onOpen()
+            } label: {
+                Image(systemName: "folder")
+                    .font(.system(size: 13))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help("打开 .mcalc 文件（⌘O）")
+
             Menu {
                 Button("新建笔记本") { onNew() }
-                Button("导入笔记本…") { onImport() }
+                Button("打开 .mcalc…") { onOpen() }
                 Divider()
-                Button("导出当前笔记本…") { onExport(store.notebookID) }
+                Button("在 Finder 中显示") {
+                    let current = store.files.first { entry in
+                        entry.url.standardizedFileURL == store.fileURL?.standardizedFileURL
+                    }
+                    onReveal(current?.url)
+                }
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 14))
@@ -93,44 +127,47 @@ struct NotebookSidebar: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("更多：新建 / 导入 / 导出 .mcalc")
+            .help("更多：新建 / 打开 / 在 Finder 中显示")
         }
         .padding(.horizontal, 14)
         .padding(.top, 16)
         .padding(.bottom, 10)
         .alert("重命名笔记本", isPresented: renamePresented) {
-            TextField("笔记本名称", text: $renameText)
+            TextField("文件名（不含 .mcalc）", text: $renameText)
             Button("取消", role: .cancel) { renameTarget = nil }
             Button("重命名") {
-                if let target = renameTarget {
-                    onRename(target.id, renameText)
+                let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let target = renameTarget, !trimmed.isEmpty {
+                    onRename(target.url, trimmed)
                 }
                 renameTarget = nil
             }
+        } message: {
+            Text("会直接修改磁盘上的文件名（重名自动加编号）。")
         }
     }
 
     // MARK: - 列表行
 
-    private func notebookRow(_ doc: NotebookDocument) -> some View {
-        let selected = doc.id == store.notebookID
+    private func fileRow(_ entry: NotebookFileEntry) -> some View {
+        let selected = entry.url.standardizedFileURL == store.fileURL?.standardizedFileURL
         return Button {
-            onSelect(doc.id)
+            onSelect(entry.url)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: selected ? "book.closed.fill" : "doc.text")
+                Image(systemName: selected ? "doc.text.fill" : "doc.text")
                     .font(.system(size: 12))
                     .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(doc.title)
+                    Text(entry.title)
                         .font(.system(size: 13, weight: selected ? .semibold : .regular))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text("\(doc.lines.count) 行")
+                    Text(entry.lineCount.map { "\($0) 行" } ?? "无法读取")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(entry.lineCount == nil ? Color.orange : Color.secondary)
                 }
                 Spacer(minLength: 2)
             }
@@ -144,17 +181,19 @@ struct NotebookSidebar: View {
             )
         }
         .buttonStyle(.plain)
+        .help(entry.url.path)
         .contextMenu {
             Button("重命名…") {
-                renameText = doc.title
-                renameTarget = doc
+                renameText = entry.title
+                renameTarget = entry
             }
-            Button("导出…") { onExport(doc.id) }
+            Button("在 Finder 中显示") {
+                onReveal(entry.url)
+            }
             Divider()
-            Button("删除笔记本", role: .destructive) {
-                deleteTarget = doc
+            Button("删除（移到废纸篓）", role: .destructive) {
+                deleteTarget = entry
             }
-            .disabled(library.notebooks.count <= 1)
         }
     }
 
@@ -162,11 +201,17 @@ struct NotebookSidebar: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("⌘N 新建笔记本 · ⇧⌘N 新建窗口")
-            Text("⌘O 导入 · ⌘S 导出 .mcalc")
+            Text(store.directory.path)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(store.directory.path)
+            Text("⌘N 新建 · ⌘O 打开 · 双击 .mcalc 直接打开")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
         }
-        .font(.system(size: 10.5))
-        .foregroundStyle(.tertiary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

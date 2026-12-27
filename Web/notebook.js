@@ -707,6 +707,8 @@
 
   function requestAI(row) {
     if (!row) return;
+    // 发 AI 前先把当前编辑内容立刻同步落盘（Enter / ⌘↩ 自动存储）
+    scheduleSync(0);
     post({ type: 'execute', id: row.dataset.id, latex: valueOf(row) });
   }
 
