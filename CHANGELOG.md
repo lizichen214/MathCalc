@@ -1,5 +1,55 @@
 # 更新日志
 
+## v1.5.1（2026-12-27）— 修复：导出 / 导入无文件权限、⌘W 关不了窗口
+
+### 修复 1：导出（⌘S / 侧栏「导出…」）保存失败，导入同样受影响
+- 根因：App 启用了沙箱（`ENABLE_APP_SANDBOX = YES`），但工程没有申请「用户选择文件」权限，签名里缺少 `com.apple.security.files.user-selected.read-write`。`NSSavePanel` / `NSOpenPanel` 弹窗能出，但拿到 URL 后读写都被沙箱拒绝。
+- 修复：Debug / Release 两个 target 配置都加上 `ENABLE_USER_SELECTED_FILES = readwrite;`，构建后签名 entitlements 已含 `com.apple.security.files.user-selected.read-write`。
+- 导出流程：对面板返回的 URL 加 `startAccessingSecurityScopedResource()` 包裹，并在日志记录 `export ok / export fail`、`import ok / import fail`，方便后续排查。
+
+### 修复 2：⌘W 关不了窗口
+- 根因：`NotebookCommands` 用 `CommandGroup(replacing: .newItem)` 替换了系统默认的「新建 / 关闭」菜单组，连默认的「关闭窗口 ⌘W」一起删掉了（最小 App 探针验证：替换后 File 菜单只剩自定义项，无 Close）。
+- 修复：在替换后的 `.newItem` 组里显式补回「关闭窗口 ⌘W」（`NSApp.keyWindow?.performClose(nil)`）；「怎么用」与 README 快捷键表补 `⌘W`。
+
+### 版本 / 验证
+- 版本 **1.5.1（build 17）**；全套测试通过：核心 442 · AI 客户端 95 · 渲染器 19 · 笔记本页面 101 · 笔记本格式 / 库 48 · 笔记本会话 36。
+- 构建后检查 `codesign -d --entitlements`：含 `com.apple.security.files.user-selected.read-write`；已安装 `/Applications/MathCalc.app` 并启动。
+
+## v1.5.0（2026-12-27）— 多笔记本 / 多窗口 / `.mcalc` 导入导出
+
+### 多笔记本（侧边栏）
+- 侧边栏不再只有「草稿」：列出本地库全部笔记本（标题 + 行数），点击切换；选中高亮。
+- **⌘N 新建笔记本**（或侧栏标题右侧 `+` / 菜单）：默认名「笔记本 1、2…」，重名自动加编号；新建后立即出现在侧边栏并切换过去。
+- 侧栏右键：**重命名…**（重名自动加编号、空白忽略）、**导出…**、**删除笔记本**（至少保留一本，删除前弹窗确认）。
+- 切换笔记本时当前窗口的 `NotebookStore` 载入目标笔记本的行并重算；`NotebookView` 通过新 `reloadWeb` 回调让 Web `setLines` 整页重载并刷新输出；正在进行的 AI 请求自动取消。
+
+### 多窗口
+- `WindowGroup("MathCalc", id: "main")`：**⇧⌘N 新建窗口**（文件菜单「新建窗口」）。每个窗口有独立 `NotebookStore` / `AIService` / 选中笔记本，共享同一个 `NotebookLibrary`，编辑即落盘。
+- 新窗口默认打开最近激活的笔记本（`lastActiveID` 持久化）。
+
+### 本地库与旧草稿迁移
+- 新增 `NotebookLibrary`（`@MainActor ObservableObject`）：库文件 `Application Support/MathCalc/library.json`（沙箱容器内）；`updateLines` 无变化时跳过写盘；支持 `createNotebook / renameNotebook / deleteNotebook / importNotebook / exportNotebook / setLastActive`。
+- 首次启动若没有 `library.json`：把旧版 UserDefaults 草稿（`notebook.draft.lines.v1`，含行文本 / AI 答案 / 解答 / 追问）迁移成一本「草稿」；无旧草稿则建一本空「草稿」。
+- `NotebookStore` 改造：`init(library:notebookID:)`、`notebookID`、`sessionToken`、`openNotebook(_:)`、`createAndOpenNotebook()`、`persistNow()`；持久化从 UserDefaults 改为写入共享库；`NotebookLine.record` ↔ `NotebookLineRecord` 转换保留 AI 字段。
+
+### `.mcalc` 导入 / 导出
+- 新增 `NotebookFormat.swift`：`.mcalc` = UTF-8 JSON 文档：
+  `{"format":"mathcalc.notebook","version":1,"id":…,"title":…,"createdAt":…,"updatedAt":…,"lines":[{"id":…,"latex":…,"aiAnswerLatex"?:…,"aiSolution"?:…,"aiReasoning"?:…,"aiChat"?:[…]}]}`（ISO8601 日期、prettyPrinted + sortedKeys + 中文不转义）。
+- 校验：空文件 `emptyFile`、缺/错 `format` → `notMathCalcFile`、版本不在 1…1 → `unsupportedVersion`、坏 JSON → `invalidJSON`（均为中文 `LocalizedError`）；缺省可选字段容错解码。
+- 导入：分配新文档 id 与标题去重、重复行 id 重新分配、空 lines 补一条空行，不覆盖已有笔记本；导出保留标题 / 每行 LaTeX / AI 答案 / 解答 / 思考过程 / 追问。
+- `Info.plist` 声明导出类型 `com.mathcalc.notebook`（`mcalc`，conforms `public.json`）+ `CFBundleDocumentTypes`。
+- UI：**⌘O 导入**（`NSOpenPanel`）、**⌘S 导出当前笔记本**（`NSSavePanel`，文件名自动去 `/` `:`）；侧栏菜单 / 右键同样可导入导出；`.onOpenURL` 支持双击 / 打开方式导入；解析错误弹窗提示。
+- 新 `NotebookCommands`（`NotebookActions` + `FocusedValues`）：文件菜单替换为「新建笔记本 ⌘N / 新建窗口 ⇧⌘N / 导入笔记本… ⌘O / 导出当前笔记本… ⌘S」，按当前窗口聚焦分派。
+
+### 文档 / 帮助
+- `HelpView` 第 7 节补 ⌘N / ⇧⌘N / ⌘O / ⌘S，新增第 8 节「多笔记本与 .mcalc 格式」；README 功能表、语义规则、快捷键、工程信息、目录结构、测试命令同步；CHANGELOG 本条目。
+
+### 测试与版本
+- 新增 `Tests/notebook-library/main.swift`：**48** 条（旧草稿迁移、本地库重开、新建默认名与重名编号、updateLines 持久化与幂等、重命名、导出 / 导入、重复导入编号、重复行 id 清理、空文件 / 错格式 / 未来版本 / 坏 JSON、空笔记本补行、删除规则、lastActive、`mcalc` 扩展名）。
+- 新增 `Tests/notebook-store/main.swift`：**36** 条（store 初始打开、编辑落盘、新建并切换、reloadWeb 回调与聚焦、新本求值、AI 完成状态落盘与切回恢复、新窗口默认 lastActive、删除当前本 fallback、updateLatex 改定义重算）。
+- 既存：核心 442、AI 客户端 95、渲染器 19、笔记本页面 101 全部通过。
+- 版本 **1.5.0（build 16）**。
+
 ## v1.4.0（2026-12-26）— 联立大括号（Shift+Enter 展开，多式子联立交 AI）
 
 ### 新增：按 Shift+Enter 把当前行变成大括号方程组

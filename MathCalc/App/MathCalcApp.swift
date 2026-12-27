@@ -2,19 +2,21 @@ import SwiftUI
 
 @main
 struct MathCalcApp: App {
+    @StateObject private var library: NotebookLibrary
+
     init() {
         AIConfig.registerDefaults()
+        _library = StateObject(wrappedValue: NotebookLibrary())
     }
 
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        WindowGroup("MathCalc", id: "main") {
+            ContentView(library: library)
         }
         .defaultSize(width: 1240, height: 800)
         .windowResizability(.contentMinSize)
         .commands {
-            // 单窗口计算器：去掉「新建窗口」
-            CommandGroup(replacing: .newItem) {}
+            NotebookCommands()
         }
 
         Settings {

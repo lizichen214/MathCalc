@@ -53,6 +53,9 @@ struct NotebookView: NSViewRepresentable {
             parent.store.pushToWeb = { [weak self] lines in
                 self?.apply(lines)
             }
+            parent.store.reloadWeb = { [weak self] lines, focusID in
+                self?.reload(lines: lines, focusID: focusID)
+            }
             parent.controller.insertHandler = { [weak self] latex in
                 self?.insertTemplate(latex)
             }
@@ -68,6 +71,20 @@ struct NotebookView: NSViewRepresentable {
                 return
             }
             webView.evaluateJavaScript("window.notebook && window.notebook.applyOutcomes(\(payload))")
+        }
+
+        /// 切换笔记本：让 Web 清空重载所有行并刷新输出
+        private func reload(lines: [NotebookLine], focusID: UUID?) {
+            guard pageReady, let webView else { return }
+            let fid = focusID?.uuidString ?? lines.first?.id.uuidString ?? ""
+            let script = "window.notebook && window.notebook.setLines(\(Self.linesJSON(lines)), \"\(fid)\")"
+            webView.evaluateJavaScript(script) { [weak self, weak webView] _, _ in
+                guard let self else { return }
+                self.apply(lines)
+                guard let webView, let window = webView.window else { return }
+                window.makeFirstResponder(webView)
+                webView.evaluateJavaScript("window.notebook && window.notebook.focusLine(\"\(fid)\")")
+            }
         }
 
         /// 函数 / 大型运算面板点击：把模板插到当前行的光标处

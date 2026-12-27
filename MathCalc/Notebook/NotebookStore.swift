@@ -30,29 +30,56 @@ struct NotebookLine: Identifiable, Equatable {
     }
 }
 
-private struct SavedLine: Codable {
-    let id: UUID
-    var latex: String
-    var aiAnswerLatex: String?
-    var aiSolution: String?
-    var aiReasoning: String?
-    var aiChat: [AIChatMessage]?
+extension NotebookLine {
+    /// 转成可持久化 / 可导出的存储记录（只留文本与 AI 结果，不含运行时求值状态）
+    var record: NotebookLineRecord {
+        NotebookLineRecord(
+            id: id,
+            latex: latex,
+            aiAnswerLatex: aiAnswerLatex,
+            aiSolution: aiSolution,
+            aiReasoning: aiReasoning,
+            aiChat: aiChat.isEmpty ? nil : aiChat
+        )
+    }
+
+    init(record: NotebookLineRecord) {
+        self.init(id: record.id, latex: record.latex)
+        aiAnswerLatex = record.aiAnswerLatex
+        aiSolution = record.aiSolution
+        aiReasoning = record.aiReasoning
+        aiChat = record.aiChat ?? []
+        aiStatus = (record.aiSolution != nil || record.aiAnswerLatex != nil) ? .done : .idle
+    }
 }
 
-/// 笔记本状态：行列表（来源是 Web 编辑区）+ 本地逐行求值结果 + 每行的 AI 状态 + 持久化。
+/// 单个窗口的笔记本会话：持有一本笔记本的行列表、本地逐行求值、AI 状态，
+/// 并读写共享的 `NotebookLibrary`（切换笔记本 = 换一组行并让 Web 重载）。
 @MainActor
 final class NotebookStore: ObservableObject {
     @Published private(set) var lines: [NotebookLine] = []
     @Published var activeLineID: UUID?
+    /// 当前窗口正在编辑的笔记本 id
+    @Published private(set) var notebookID: UUID
+    /// 切换笔记本时自增；`NotebookView` 可据此重载（另有 `reloadWeb` 回调）
+    @Published private(set) var sessionToken = UUID()
 
     /// 把最新状态推给 Web 笔记本（由 NotebookView 注入）
     var pushToWeb: (([NotebookLine]) -> Void)?
+    /// 切换笔记本 / 导入后让 Web 整页重载所有行（由 NotebookView 注入）
+    var reloadWeb: (([NotebookLine], UUID?) -> Void)?
 
-    private let storageKey = "notebook.draft.lines.v1"
+    let library: NotebookLibrary
     private let engine = WorkspaceEngine()
 
-    init() {
-        load()
+    init(library: NotebookLibrary, notebookID: UUID? = nil) {
+        let lib = library
+        let requested = notebookID.flatMap { lib.document(for: $0) != nil ? $0 : nil }
+        let target = requested ?? lib.lastActiveID ?? lib.notebooks.first?.id ?? lib.createNotebook()
+        self.library = lib
+        self.notebookID = target
+        loadNotebook(id: target, notifyWeb: false)
+        lib.setLastActive(target)
     }
 
     var lineCount: Int { lines.count }
@@ -60,6 +87,47 @@ final class NotebookStore: ObservableObject {
     var activeLine: NotebookLine? {
         guard let activeLineID else { return nil }
         return lines.first { $0.id == activeLineID }
+    }
+
+    // MARK: - 多笔记本
+
+    /// 切到另一本笔记本（同一窗口内）；先落盘当前内容，再整页重载。
+    func openNotebook(_ id: UUID) {
+        guard id != notebookID, library.document(for: id) != nil else { return }
+        persist()
+        notebookID = id
+        library.setLastActive(id)
+        loadNotebook(id: id, notifyWeb: true)
+    }
+
+    /// ⌘N：新建一本空笔记本并立即打开。
+    @discardableResult
+    func createAndOpenNotebook() -> UUID {
+        persist()
+        let id = library.createNotebook()
+        notebookID = id
+        loadNotebook(id: id, notifyWeb: true)
+        return id
+    }
+
+    /// 把当前内存里的行内容立即写入本地库（导出 / 切换前保险用）。
+    func persistNow() {
+        persist()
+    }
+
+    private func loadNotebook(id: UUID, notifyWeb: Bool) {
+        let records = library.document(for: id)?.lines ?? []
+        var loaded = records.map { NotebookLine(record: $0) }
+        if loaded.isEmpty {
+            loaded = [NotebookLine(id: UUID(), latex: "")]
+        }
+        lines = loaded
+        recomputeOutcomes()
+        activeLineID = loaded.first?.id
+        if notifyWeb {
+            sessionToken = UUID()
+            reloadWeb?(lines, activeLineID)
+        }
     }
 
     // MARK: - Web 编辑区 → 状态
@@ -222,40 +290,6 @@ final class NotebookStore: ObservableObject {
     // MARK: - 持久化
 
     private func persist() {
-        let saved = lines.map {
-            SavedLine(
-                id: $0.id,
-                latex: $0.latex,
-                aiAnswerLatex: $0.aiAnswerLatex,
-                aiSolution: $0.aiSolution,
-                aiReasoning: $0.aiReasoning,
-                aiChat: $0.aiChat.isEmpty ? nil : $0.aiChat
-            )
-        }
-        if let data = try? JSONEncoder().encode(saved) {
-            UserDefaults.standard.set(data, forKey: storageKey)
-        }
-    }
-
-    private func load() {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let saved = try? JSONDecoder().decode([SavedLine].self, from: data) else {
-            lines = [NotebookLine(id: UUID(), latex: "")]
-            return
-        }
-        lines = saved.map { item in
-            var line = NotebookLine(id: item.id, latex: item.latex)
-            line.aiAnswerLatex = item.aiAnswerLatex
-            line.aiSolution = item.aiSolution
-            line.aiReasoning = item.aiReasoning
-            line.aiChat = item.aiChat ?? []
-            line.aiStatus = (item.aiSolution != nil || item.aiAnswerLatex != nil) ? .done : .idle
-            return line
-        }
-        if lines.isEmpty {
-            lines = [NotebookLine(id: UUID(), latex: "")]
-        }
-        recomputeOutcomes()
-        activeLineID = lines.first?.id
+        library.updateLines(id: notebookID, lines: lines.map(\.record))
     }
 }
