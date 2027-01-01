@@ -21,6 +21,11 @@
 - 既存：核心 442、AI 客户端 95、渲染器 19、笔记本页面 101 全部通过。
 - 版本 **1.6.0（build 18）**。
 
+### 打包安全修复（2027-01-01，源码同版本，仅重新打包）
+- 关闭 Release 构建的调试符号剥离遗漏：`COPY_PHASE_STRIP` 为 `NO` 时 Xcode 会在主程序符号表保留本机绝对路径（`/Users/…/MathCalc/…/Objects-normal/arm64/*.o`）。Release 配置补 `DEPLOYMENT_POSTPROCESSING = YES`、`STRIP_INSTALLED_PRODUCT = YES`、`STRIP_STYLE = all`，重新构建后 `nm -ap` / `strings -a` 查不到 `/Users/`、`/private/var/folders/`。
+- 关闭 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS`：此前已去掉沙箱的 ad-hoc 签名会被 Xcode 注入 `com.apple.security.get-task-allow=true`（调试权限），现在签名不再携带任何 entitlements。
+- 重打 DMG 并以 `-privacy-fixed.dmg` 上传替换原附件（原 `MathCalc-v1.6.0-macOS.dmg` 已删，旧直链 404）；功能与 build 号不变。打包核对清单见 `Application Projects/GitHub 开源发布隐私避坑指南.md`。
+
 ## v1.5.1（2026-12-27）— 修复：导出 / 导入无文件权限、⌘W 关不了窗口
 
 ### 修复 1：导出（⌘S / 侧栏「导出…」）保存失败，导入同样受影响

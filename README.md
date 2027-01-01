@@ -135,9 +135,17 @@ Swift
 # 在仓库根目录（git clone 后的 MathCalc/）执行
 
 # 构建 Release（产物：build/Build/Products/Release/MathCalc.app）
+# Release 配置已开启 DEPLOYMENT_POSTPROCESSING / STRIP_INSTALLED_PRODUCT=YES / STRIP_STYLE=all，
+# 并关闭 CODE_SIGN_INJECT_BASE_ENTITLEMENTS：符号表不残留开发机绝对路径，ad-hoc 签名不注入 get-task-allow。
 xcodebuild -project MathCalc.xcodeproj -scheme MathCalc \
   -configuration Release -derivedDataPath build \
   OTHER_SWIFT_FLAGS="-disable-sandbox" build
+
+# 打 DMG 前先核对最终包（只读挂载，不要为检查而启动 App）
+app='build/Build/Products/Release/MathCalc.app'
+nm -ap "$app/Contents/MacOS/MathCalc" | grep -E '/Users/|/private/var/folders/'   # 应为空
+codesign -d --entitlements - "$app" 2>&1 | grep get-task-allow                     # 应为空
+codesign --verify --strict --all-architectures --verbose=2 "$app"                 # 应通过
 
 # 每次构建完安装到 /Applications 并启动（本项目约定）
 pkill -x MathCalc
